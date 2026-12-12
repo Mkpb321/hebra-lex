@@ -9,6 +9,10 @@
   --accent-soft: rgba(24, 88, 230, 0.08);
   --shadow: 0 8px 24px rgba(16, 31, 50, 0.05);
   --row-hover: #f8fbff;
+  --supplement-text: #a34708;
+  --supplement-bg: #fff8ef;
+  --supplement-hover: #ffedd5;
+  --supplement-line: #f2d5b6;
 }
 
 * {
@@ -1607,4 +1611,58 @@ mark {
   .example-dialog {
     padding: 24px 18px 20px;
   }
+}
+
+/* Supplementary vocabulary is visually distinct in the filter and all results. */
+.lesson-option-supplement {
+  color: var(--supplement-text);
+  font-weight: 600;
+}
+
+.lesson-option-supplement input {
+  accent-color: var(--supplement-text);
+}
+
+.lesson-option-supplement:hover {
+  background: var(--supplement-hover);
+}
+
+.supplement-warning {
+  padding: 8px;
+  color: var(--supplement-text);
+  font-size: 13px;
+}
+
+.row-supplement {
+  background: var(--supplement-bg);
+  color: var(--supplement-text);
+  border-bottom-color: var(--supplement-line);
+}
+
+.row-supplement:hover,
+.row-supplement:focus-visible {
+  background: var(--supplement-hover);
+}
+
+.row-supplement .lesson,
+.row-supplement .hebrew,
+.row-supplement .root {
+  color: inherit;
+}
+
+.row-supplement .root-link:hover,
+.row-supplement .root-link:focus-visible,
+.row-supplement mark {
+  background: var(--supplement-hover);
+  color: inherit;
+}
+
+.row-supplement .example-trigger {
+  color: var(--supplement-text);
+  background: var(--supplement-bg);
+  border-color: var(--supplement-line);
+}
+
+.row-supplement .lesson {
+  white-space: normal;
 }

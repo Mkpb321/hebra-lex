@@ -5,6 +5,8 @@ function removeDiacritics(str) {
 }
 
 const DATA_URL = './Voc_erweitert.json';
+const SUPPLEMENT_DATA_URL = './zusatz.json';
+const SUPPLEMENT_LESSON = '1. Kön 17–22';
 const SEARCH_FIELDS = ['Deutsch', 'Infinitiv', 'Nomen', 'Verb', 'Adjektiv', 'Synonyme'];
 const SECONDARY_FIELDS = ['Infinitiv', 'Nomen', 'Verb', 'Adjektiv', 'Synonyme'];
 const SECONDARY_WEIGHTS = {
@@ -23,6 +25,7 @@ const state = {
   entries: [],
   lessons: [],
   selectedLessons: new Set(),
+  supplementUnavailable: false,
   query: '',
   transcriptionQuery: '',
   hebrewQuery: '',
@@ -398,11 +401,16 @@ function getSortedLessons(rows) {
     .sort((a, b) => Number(a) - Number(b) || collator.compare(a, b));
 }
 
-function prepareEntries(rows) {
-  return rows.map((row, index) => {
+function getEntryLesson(entry) {
+  return entry.__isSupplement ? SUPPLEMENT_LESSON : String(entry.Lektion ?? '').trim();
+}
+
+function prepareEntries(rows, supplementRows = []) {
+  return [...rows, ...supplementRows].map((row, index) => {
     const prepared = {
       ...row,
       __index: index,
+      __isSupplement: index >= rows.length,
       __search: {},
       __transcriptionSearch: prepareFieldValues(row[TRANSCRIPTION_FIELD]),
       __hebrewSearch: prepareFieldValues(row[HEBREW_FIELD]),
@@ -493,6 +501,8 @@ function scoreRootEntry(entry, query) {
 }
 
 function defaultSort(a, b) {
+  // Keep the numbered chapters first; sort supplementary vocabulary alphabetically.
+  if (a.__isSupplement !== b.__isSupplement) return a.__isSupplement ? 1 : -1;
   const lessonDiff = Number(a.Lektion || 0) - Number(b.Lektion || 0);
   if (lessonDiff !== 0) return lessonDiff;
   return collator.compare(String(a.Deutsch || ''), String(b.Deutsch || ''));
@@ -579,9 +589,7 @@ function rankEntries(entries, query, transcriptionQuery, hebrewQuery, rootQuery)
       if (right.score.deutsch !== left.score.deutsch) return right.score.deutsch - left.score.deutsch;
       if (right.score.secondary !== left.score.secondary) return right.score.secondary - left.score.secondary;
       if (right.score.total !== left.score.total) return right.score.total - left.score.total;
-      const lessonDiff = Number(left.entry.Lektion || 0) - Number(right.entry.Lektion || 0);
-      if (lessonDiff !== 0) return lessonDiff;
-      return collator.compare(String(left.entry.Deutsch || ''), String(right.entry.Deutsch || ''));
+      return defaultSort(left.entry, right.entry);
     });
 }
 
@@ -829,7 +837,7 @@ function highlightDeutsch(text, query) {
 
 function getFilteredEntries() {
   if (!state.selectedLessons.size) return [];
-  return state.entries.filter((entry) => state.selectedLessons.has(String(entry.Lektion ?? '').trim()));
+  return state.entries.filter((entry) => state.selectedLessons.has(getEntryLesson(entry)));
 }
 
 function updateFilterButtonLabel() {
@@ -848,13 +856,18 @@ function renderLessonList() {
   els.lessonList.innerHTML = state.lessons.map((lesson) => {
     const key = escapeHtml(lesson);
     const checked = state.selectedLessons.has(lesson) ? 'checked' : '';
+    const isSupplement = lesson === SUPPLEMENT_LESSON;
     return `
-      <label class="lesson-option">
+      <label class="lesson-option${isSupplement ? ' lesson-option-supplement' : ''}">
         <input type="checkbox" value="${key}" ${checked} />
-        <span>Lektion ${key}</span>
+        <span>${isSupplement ? key : `Lektion ${key}`}</span>
       </label>
     `;
   }).join('');
+
+  if (state.supplementUnavailable) {
+    els.lessonList.insertAdjacentHTML('beforeend', '<span class="supplement-warning" role="status">Vokabular zu 1. Kön 17–22 konnte nicht geladen werden.</span>');
+  }
 
   updateFilterButtonLabel();
 }
@@ -1024,8 +1037,8 @@ function renderResults(items, message = '') {
     const hasExample = getExampleVerses(entry).length > 0;
 
     return `
-      <div class="row" role="button" tabindex="0" data-copy-text="${escapeHtml(copyText)}" aria-label="Eintrag kopieren: ${escapeHtml(copyLabel)}">
-        <span class="lesson">Lektion ${escapeHtml(entry.Lektion ?? '')}</span>
+      <div class="row${entry.__isSupplement ? ' row-supplement' : ''}" role="button" tabindex="0" data-copy-text="${escapeHtml(copyText)}" aria-label="Eintrag kopieren: ${escapeHtml(copyLabel)}">
+        <span class="lesson">${entry.__isSupplement ? SUPPLEMENT_LESSON : `Lektion ${escapeHtml(entry.Lektion ?? '')}`}</span>
         <span class="hebrew">${escapeHtml(entry.Hebräisch || '—')}</span>
         <span class="deutsch">${highlightDeutsch(entry.Deutsch || '', state.query)}</span>
         <span class="root" title="Wurzel: ${escapeHtml(entry[ROOT_FIELD] || '—')}">${renderRootSearchControls(entry[ROOT_FIELD])}</span>
@@ -1104,15 +1117,30 @@ function closeInfoOverlay({ restoreFocus = false } = {}) {
   if (restoreFocus) els.infoButton.focus({ preventScroll: true });
 }
 
+async function fetchVocabulary(url) {
+  const response = await fetch(url, { cache: 'no-store' });
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  const rows = await response.json();
+  if (!Array.isArray(rows) || rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) {
+    throw new Error(`${url}: Ungültige Vokabeldaten.`);
+  }
+  return rows;
+}
+
 async function loadData() {
   try {
-    const response = await fetch(DATA_URL, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const rows = await response.json();
-    if (!Array.isArray(rows)) throw new Error('Die JSON-Datei ist kein Array.');
+    const [rows, supplementRows] = await Promise.all([
+      fetchVocabulary(DATA_URL),
+      fetchVocabulary(SUPPLEMENT_DATA_URL).catch((error) => {
+        console.warn('Vokabular zu 1. Kön 17–22 konnte nicht geladen werden:', error);
+        return null;
+      }),
+    ]);
 
-    state.entries = prepareEntries(rows);
+    state.supplementUnavailable = supplementRows === null;
+    state.entries = prepareEntries(rows, supplementRows ?? []);
     state.lessons = getSortedLessons(rows);
+    if (!state.supplementUnavailable) state.lessons.push(SUPPLEMENT_LESSON);
     state.selectedLessons = new Set(state.lessons);
     renderLessonList();
     render();
@@ -1140,7 +1168,12 @@ function applyExclusiveRootSearch(rootValue) {
   state.transcriptionQuery = '';
   state.hebrewQuery = '';
   state.rootQuery = root;
-  state.selectedLessons = new Set(state.lessons);
+  // The root shortcut still searches all numbered chapters, but respects the
+  // explicit choice to exclude supplementary vocabulary.
+  const includeSupplement = state.selectedLessons.has(SUPPLEMENT_LESSON);
+  state.selectedLessons = new Set(state.lessons.filter(
+    (lesson) => lesson !== SUPPLEMENT_LESSON || includeSupplement,
+  ));
 
   renderLessonList();
   syncSearchUi();
